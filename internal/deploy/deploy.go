@@ -38,7 +38,7 @@ type Kamal struct {
 	Service    string // Kamal service name
 	Primary    string // IP of the always-on server, used to read the running version
 	SSHKey     string // private key Kamal uses for root@host
-	Image      string // e.g. ghcr.io/basecamp/kamal:2.12.0
+	Image      string // e.g. ghcr.io/basecamp/kamal:v2.12.0
 	Log        func(string, ...any)
 
 	mu sync.Mutex

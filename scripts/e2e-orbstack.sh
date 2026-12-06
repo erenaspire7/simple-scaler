@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 KEY=state/id_ed25519
-KAMAL_IMAGE=ghcr.io/basecamp/kamal:2.12.0
+KAMAL_IMAGE=ghcr.io/basecamp/kamal:v2.12.0
 [ -f "$KEY" ] || { echo "missing $KEY: the private key whose public half is in scaler-golden" >&2; exit 1; }
 
 kamal() {

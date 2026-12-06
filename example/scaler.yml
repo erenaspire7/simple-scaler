@@ -26,7 +26,7 @@ kamal:
   service: scaler-demo
   primary: PRIMARY_IP
   ssh_key: state/id_ed25519
-  image: ghcr.io/basecamp/kamal:2.12.0
+  image: ghcr.io/basecamp/kamal:v2.12.0
 
 policy:
   jobs_per_worker: 20
