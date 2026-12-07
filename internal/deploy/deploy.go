@@ -19,8 +19,9 @@ import (
 type Deployer interface {
 	// Join deploys the running version to the given new hosts.
 	Join(ctx context.Context, ips []string) error
-	// Drain stops the app on one host, giving in-flight jobs time to finish.
-	Drain(ctx context.Context, ip string) error
+	// Drain stops the app on the given hosts at once, giving in-flight jobs
+	// time to finish.
+	Drain(ctx context.Context, ips []string) error
 	// Forget removes a host from the app's host list after it's deleted.
 	Forget(ip string) error
 }
@@ -73,12 +74,13 @@ func (k *Kamal) Join(ctx context.Context, ips []string) error {
 	return err
 }
 
-func (k *Kamal) Drain(ctx context.Context, ip string) error {
+func (k *Kamal) Drain(ctx context.Context, ips []string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	// `app stop` sends SIGTERM and waits drain_timeout before SIGKILL, so
-	// workers finish the job they hold.
-	_, err := k.kamal(ctx, "app", "stop", "--roles="+k.Role, "--hosts="+ip)
+	// workers finish the job they hold. Kamal runs it on all hosts in
+	// parallel, so draining six servers takes as long as the longest job.
+	_, err := k.kamal(ctx, "app", "stop", "--roles="+k.Role, "--hosts="+strings.Join(ips, ","))
 	return err
 }
 
@@ -183,6 +185,7 @@ type Fake struct {
 	mu       sync.Mutex
 	Joined   []string
 	Drained  []string
+	Drains   [][]string // one entry per Drain call
 	Forgot   []string
 	FailJoin bool
 }
@@ -197,10 +200,11 @@ func (f *Fake) Join(_ context.Context, ips []string) error {
 	return nil
 }
 
-func (f *Fake) Drain(_ context.Context, ip string) error {
+func (f *Fake) Drain(_ context.Context, ips []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.Drained = append(f.Drained, ip)
+	f.Drained = append(f.Drained, ips...)
+	f.Drains = append(f.Drains, slices.Clone(ips))
 	return nil
 }
 

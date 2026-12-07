@@ -138,3 +138,55 @@ func TestValidate(t *testing.T) {
 		t.Fatal("max_lifetime 0 must be rejected")
 	}
 }
+
+func drainCfg() Config {
+	c := cfg()
+	c.JobsPerWorker = 0
+	c.TargetDrain = 2 * time.Minute
+	c.JobSeconds = 1.5
+	return c
+}
+
+func TestDrainTimeUsesMeasuredJobTime(t *testing.T) {
+	// 100 jobs × 15s = 1500 worker-seconds; clear in 120s → 13 workers.
+	d := Decide(drainCfg(), Input{Now: t0, Depth: 100, JobSeconds: 15})
+	if d.Desired != 5 || !strings.Contains(d.Reason, "15.0s/job (measured)") {
+		t.Fatalf("want 13 workers → 12 burst capped at 5, got %+v", d)
+	}
+	// Same queue of 1.5s jobs: 150 worker-seconds → 2 workers → 1 burst.
+	d = Decide(drainCfg(), Input{Now: t0, Depth: 100, JobSeconds: 1.5})
+	if d.Desired != 1 {
+		t.Fatalf("want 1 burst for short jobs, got %+v", d)
+	}
+}
+
+func TestDrainTimeFallsBackToConfiguredJobTime(t *testing.T) {
+	d := Decide(drainCfg(), Input{Now: t0, Depth: 400})
+	// 400 × 1.5s = 600s / 120s = 5 workers → 4 burst.
+	if d.Desired != 4 || !strings.Contains(d.Reason, "(configured)") {
+		t.Fatalf("got %+v", d)
+	}
+}
+
+func TestLongJobsKeepCapacityLonger(t *testing.T) {
+	// The 15s-job e2e case: with jobs-per-worker, 60 queued jobs looked like
+	// 3 workers' worth and burst servers were removed. By drain time it is
+	// 60 × 15 / 120 = 8 workers: keep all 5.
+	in := Input{Now: t0, Depth: 60, JobSeconds: 15, Servers: servers(58*time.Minute, 58*time.Minute, 58*time.Minute, 58*time.Minute, 58*time.Minute), LowSince: t0.Add(-time.Hour)}
+	if d := Decide(drainCfg(), in); len(d.Remove) != 0 {
+		t.Fatalf("drain-time policy should keep capacity, got %+v", d)
+	}
+	c := cfg()
+	c.JobsPerWorker = 20
+	if d := Decide(c, in); len(d.Remove) == 0 {
+		t.Fatalf("jobs-per-worker policy removes here (the old behaviour), got %+v", d)
+	}
+}
+
+func TestValidateDrainNeedsJobSeconds(t *testing.T) {
+	c := drainCfg()
+	c.JobSeconds = 0
+	if err := c.Validate(); err == nil {
+		t.Fatal("target_drain without job_seconds must be rejected")
+	}
+}

@@ -33,6 +33,7 @@ type Config struct {
 	Queue struct {
 		RedisURL string `yaml:"redis_url"`
 		Key      string `yaml:"key"`
+		AvgKey   string `yaml:"avg_key"` // moving average of job time in ms, written by workers
 	} `yaml:"queue"`
 
 	Provider struct {
@@ -56,19 +57,7 @@ type Config struct {
 		Image      string `yaml:"image"`
 	} `yaml:"kamal"`
 
-	Policy struct {
-		JobsPerWorker  int           `yaml:"jobs_per_worker"`
-		BaseWorkers    int           `yaml:"base_workers"`
-		MaxBurst       int           `yaml:"max_burst"`
-		UpCooldown     time.Duration `yaml:"up_cooldown"`
-		DownCooldown   time.Duration `yaml:"down_cooldown"`
-		DownStable     time.Duration `yaml:"down_stable"`
-		MaxLifetime    time.Duration `yaml:"max_lifetime"`
-		BillingPeriod  time.Duration `yaml:"billing_period"`
-		RemoveWindow   time.Duration `yaml:"remove_window"`
-		PricePerPeriod float64       `yaml:"price_per_period"`
-		MonthlyBudget  float64       `yaml:"monthly_budget"`
-	} `yaml:"policy"`
+	Policy policy.Config `yaml:"policy"`
 }
 
 func main() {
@@ -91,7 +80,7 @@ func run(path string, once bool, log *slog.Logger) error {
 	if err := yaml.Unmarshal(b, &cfg); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	pc := policy.Config(cfg.Policy)
+	pc := cfg.Policy
 	if err := pc.Validate(); err != nil {
 		return err
 	}
@@ -112,6 +101,7 @@ func run(path string, once bool, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	q.AvgKey = cfg.Queue.AvgKey
 	l, err := ledger.Open(cfg.LedgerPath)
 	if err != nil {
 		return err

@@ -104,13 +104,21 @@ func (c *Controller) Tick(ctx context.Context) error {
 		return fmt.Errorf("queue depth: %w", err)
 	}
 
+	var jobSeconds float64
+	if t, ok := c.Queue.(queue.Timed); ok {
+		if jobSeconds, err = t.JobSeconds(ctx); err != nil {
+			c.Log.Warn("job time unavailable, using configured", "err", err)
+			jobSeconds = 0
+		}
+	}
+
 	var live []policy.Server
 	for id := range c.joined {
 		live = append(live, policy.Server{ID: id, CreatedAt: byID[id].CreatedAt})
 	}
 	now := c.Now()
 	d := policy.Decide(c.Policy, policy.Input{
-		Now: now, Depth: depth, Servers: live,
+		Now: now, Depth: depth, JobSeconds: jobSeconds, Servers: live,
 		LastUp: c.lastUp, LastDown: c.lastDown, LowSince: c.lowSince,
 		SpentThisMonth: c.Ledger.Spent(now, c.Policy.Cost),
 	})
@@ -123,14 +131,21 @@ func (c *Controller) Tick(ctx context.Context) error {
 	}
 
 	var errs []error
+	var out []provider.Server
+	why := map[string]string{}
 	for _, id := range d.Reap {
-		errs = append(errs, c.remove(ctx, byID[id], "max lifetime"))
+		out = append(out, byID[id])
+		why[id] = "max lifetime"
 	}
 	if len(d.Remove) > 0 {
 		c.lastDown = now
 		for _, id := range d.Remove {
-			errs = append(errs, c.remove(ctx, byID[id], "scale down"))
+			out = append(out, byID[id])
+			why[id] = "scale down"
 		}
+	}
+	if len(out) > 0 {
+		c.removeAll(ctx, out, why)
 	}
 	if d.Create > 0 {
 		c.lastUp = now // failures count too, so a broken provider backs off
@@ -219,23 +234,42 @@ func (c *Controller) scaleUp(ctx context.Context, n int) error {
 	return errors.Join(errs...)
 }
 
-func (c *Controller) remove(ctx context.Context, s provider.Server, why string) error {
+// removeAll drains every outgoing server in one call, so the wait is the
+// longest in-flight job, not the sum of them, then deletes them in parallel.
+func (c *Controller) removeAll(ctx context.Context, servers []provider.Server, why map[string]string) {
 	start := c.Now()
-	delete(c.joined, s.ID)
-	dctx, cancel := context.WithTimeout(ctx, c.DrainTimeout)
-	err := c.Deployer.Drain(dctx, s.IP)
-	cancel()
-	if err != nil {
-		// Delete anyway: a server we can't drain still bills.
-		c.Log.Error("drain failed, deleting anyway", "id", s.ID, "err", err)
+	var ips []string
+	for _, s := range servers {
+		delete(c.joined, s.ID)
+		if s.IP != "" {
+			ips = append(ips, s.IP)
+		}
 	}
-	c.destroy(ctx, s)
-	c.Log.Info("removed", "id", s.ID, "why", why, "took", c.Now().Sub(start).Round(100*time.Millisecond), "burst", len(c.joined))
-	return nil
+	if len(ips) > 0 {
+		dctx, cancel := context.WithTimeout(ctx, c.DrainTimeout)
+		err := c.Deployer.Drain(dctx, ips)
+		cancel()
+		if err != nil {
+			// Delete anyway: a server we can't drain still bills.
+			c.Log.Error("drain failed, deleting anyway", "ips", ips, "err", err)
+		}
+	}
+	drained := c.Now().Sub(start)
+	var wg sync.WaitGroup
+	for _, s := range servers {
+		wg.Go(func() { c.destroy(ctx, s) })
+	}
+	wg.Wait()
+	for _, s := range servers {
+		c.Log.Info("removed", "id", s.ID, "why", why[s.ID])
+	}
+	c.Log.Info("scaled down", "removed", len(servers), "drain", drained.Round(100*time.Millisecond),
+		"took", c.Now().Sub(start).Round(100*time.Millisecond), "burst", len(c.joined))
 }
 
+// destroy deletes a server that is not (or no longer) in c.joined. It runs
+// concurrently from removeAll, so it must not touch c.joined itself.
 func (c *Controller) destroy(ctx context.Context, s provider.Server) {
-	delete(c.joined, s.ID)
 	if err := c.Provider.Delete(ctx, s.ID); err != nil {
 		c.Log.Error("delete failed; the next tick will retry via adoption", "id", s.ID, "err", err)
 		return

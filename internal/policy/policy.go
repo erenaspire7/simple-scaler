@@ -13,26 +13,35 @@ import (
 )
 
 type Config struct {
-	JobsPerWorker int // queue depth one worker is expected to keep up with
-	BaseWorkers   int // workers that always run (on the primary), never burst
-	MaxBurst      int // hard cap on burst servers
+	// Scale on drain time: enough workers to clear the queue within
+	// TargetDrain, given how long a job takes (measured, else JobSeconds).
+	TargetDrain time.Duration `yaml:"target_drain"`
+	JobSeconds  float64       `yaml:"job_seconds"` // fallback when no measured average is available
+	// Or, if TargetDrain is 0, on a fixed queue depth per worker.
+	JobsPerWorker int `yaml:"jobs_per_worker"`
 
-	UpCooldown   time.Duration // minimum gap between scale-ups
-	DownCooldown time.Duration // minimum gap between scale-downs
-	DownStable   time.Duration // demand must stay below capacity this long first
+	BaseWorkers int `yaml:"base_workers"` // workers that always run (on the primary), never burst
+	MaxBurst    int `yaml:"max_burst"`    // hard cap on burst servers
 
-	MaxLifetime time.Duration // reap any burst server older than this, busy or not
+	UpCooldown   time.Duration `yaml:"up_cooldown"`   // minimum gap between scale-ups
+	DownCooldown time.Duration `yaml:"down_cooldown"` // minimum gap between scale-downs
+	DownStable   time.Duration `yaml:"down_stable"`   // demand must stay below capacity this long first
 
-	BillingPeriod  time.Duration // provider bills per started period (Hetzner: 1h); 0 = per second
-	RemoveWindow   time.Duration // only remove an idle server this close to its paid period ending
-	PricePerPeriod float64       // cost of one server for one period
-	MonthlyBudget  float64       // hard cap on burst spend per calendar month; 0 = no cap
+	MaxLifetime time.Duration `yaml:"max_lifetime"` // reap any burst server older than this, busy or not
+
+	BillingPeriod  time.Duration `yaml:"billing_period"`   // provider bills per started period (Hetzner: 1h); 0 = per second
+	RemoveWindow   time.Duration `yaml:"remove_window"`    // only remove an idle server this close to its paid period ending
+	PricePerPeriod float64       `yaml:"price_per_period"` // cost of one server for one period
+	MonthlyBudget  float64       `yaml:"monthly_budget"`   // hard cap on burst spend per calendar month; 0 = no cap
 }
 
 func (c Config) Validate() error {
 	var errs []string
-	if c.JobsPerWorker <= 0 {
-		errs = append(errs, "jobs_per_worker must be > 0")
+	switch {
+	case c.TargetDrain > 0 && c.JobSeconds <= 0:
+		errs = append(errs, "job_seconds must be > 0 with target_drain (it is the fallback before any job is measured)")
+	case c.TargetDrain <= 0 && c.JobsPerWorker <= 0:
+		errs = append(errs, "set target_drain and job_seconds, or jobs_per_worker")
 	}
 	if c.MaxBurst < 0 {
 		errs = append(errs, "max_burst must be >= 0")
@@ -60,6 +69,7 @@ type Server struct {
 type Input struct {
 	Now            time.Time
 	Depth          int      // jobs waiting
+	JobSeconds     float64  // measured average job duration; 0 = unknown
 	Servers        []Server // live burst servers, excluding ones already draining
 	LastUp         time.Time
 	LastDown       time.Time
@@ -92,11 +102,11 @@ func Decide(c Config, in Input) Decision {
 		reap = fmt.Sprintf("; reaping %d past max lifetime %s", len(d.Reap), c.MaxLifetime)
 	}
 
-	workers := int(math.Ceil(float64(in.Depth) / float64(c.JobsPerWorker)))
+	workers, basis := c.workersFor(in)
 	d.Desired = min(max(workers-c.BaseWorkers, 0), c.MaxBurst)
 	cur := len(live)
-	demand := fmt.Sprintf("queue %d / %d per worker = %d workers, %d base → want %d burst (cap %d), have %d",
-		in.Depth, c.JobsPerWorker, workers, c.BaseWorkers, d.Desired, c.MaxBurst, cur)
+	demand := fmt.Sprintf("%s = %d workers, %d base → want %d burst (cap %d), have %d",
+		basis, workers, c.BaseWorkers, d.Desired, c.MaxBurst, cur)
 
 	switch {
 	case d.Desired > cur:
@@ -162,6 +172,21 @@ func Decide(c Config, in Input) Decision {
 	}
 	d.Reason += reap
 	return d
+}
+
+// workersFor returns the workers needed for the current queue and a short
+// explanation of how that was worked out.
+func (c Config) workersFor(in Input) (int, string) {
+	if c.TargetDrain <= 0 {
+		n := int(math.Ceil(float64(in.Depth) / float64(c.JobsPerWorker)))
+		return n, fmt.Sprintf("queue %d / %d per worker", in.Depth, c.JobsPerWorker)
+	}
+	js, src := in.JobSeconds, "measured"
+	if js <= 0 {
+		js, src = c.JobSeconds, "configured"
+	}
+	n := int(math.Ceil(float64(in.Depth) * js / c.TargetDrain.Seconds()))
+	return n, fmt.Sprintf("queue %d × %.1fs/job (%s) to clear in %s", in.Depth, js, src, c.TargetDrain)
 }
 
 // untilPeriodEnd is how long until the server starts another paid period.

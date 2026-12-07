@@ -9,6 +9,7 @@ drain_timeout: 1m
 queue:
   redis_url: redis://PRIMARY_IP:6379/0
   key: jobs
+  avg_key: jobs:avg_ms    # workers keep a moving average of job time here
 
 provider:
   kind: orbstack
@@ -29,7 +30,8 @@ kamal:
   image: ghcr.io/basecamp/kamal:v2.12.0
 
 policy:
-  jobs_per_worker: 20
+  target_drain: 2m        # enough workers to clear the queue within 2 minutes
+  job_seconds: 1.5        # assumed job time until workers have measured one
   base_workers: 1         # the primary's worker
   max_burst: 6
   up_cooldown: 20s

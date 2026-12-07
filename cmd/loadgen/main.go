@@ -32,7 +32,8 @@ func main() {
 	rdb := redis.NewClient(opt)
 	ctx := context.Background()
 	run := time.Now().Format("150405")
-	if err := rdb.Del(ctx, *key+":done").Err(); err != nil {
+	// Fresh completion list and job-time average for this run.
+	if err := rdb.Del(ctx, *key+":done", *key+":avg_ms").Err(); err != nil {
 		fail(err)
 	}
 

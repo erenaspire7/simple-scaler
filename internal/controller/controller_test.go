@@ -74,6 +74,21 @@ func TestBurstUpAndBackDown(t *testing.T) {
 	if len(r.d.Drained) != 4 || len(r.d.Forgot) != 4 {
 		t.Fatalf("every removal must drain then forget: drained %v forgot %v", r.d.Drained, r.d.Forgot)
 	}
+	if len(r.d.Drains) != 1 || len(r.d.Drains[0]) != 4 {
+		t.Fatalf("all 4 should drain in one parallel call, got %v", r.d.Drains)
+	}
+}
+
+func TestScalesOnMeasuredJobTime(t *testing.T) {
+	r := newRig(t)
+	r.c.Policy.JobsPerWorker = 0
+	r.c.Policy.TargetDrain = 2 * time.Minute
+	r.c.Policy.JobSeconds = 1.5
+	r.q.N, r.q.Seconds = 100, 15 // 1500 worker-seconds
+	r.tick(t)
+	if len(r.p.Servers) != 4 {
+		t.Fatalf("15s jobs need max burst, got %d", len(r.p.Servers))
+	}
 }
 
 func TestJoinFailureDeletesNewServers(t *testing.T) {
