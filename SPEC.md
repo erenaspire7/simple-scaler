@@ -126,7 +126,7 @@ period (compressed), 30s removal window.
 | Test | Load | Result |
 |---|---|---|
 | Basic burst | 400 × 1.5s | 6 servers joined in 12.6s; done in 95s (one worker alone: 600s); 400/400, 0 duplicates; all removed |
-| Removal mid-job | 120 × 15s | 400/400 → 120/120, 0 duplicates. Each removal took ~15s: SIGTERM, the job finishes, exit. Kamal's `drain_timeout: 30` was honoured over Docker's 10s default. Idle servers were held until their paid period's last 30s |
+| Removal mid-job | 120 × 15s | 120/120, 0 duplicates. Each removal took ~15s: SIGTERM, the job finishes, exit. Kamal's `drain_timeout: 30` was honoured over Docker's 10s default. Idle servers were held until their paid period's last 30s |
 | `kill -9` controller mid-burst | 400 × 1.5s | The restarted controller adopted all 6 servers on its first tick and re-joined them in ~12s, with no duplicate servers; 400/400; ledger costed each server once |
 | 30% create failures + 45s boot delay | 400 × 1.5s | 4 of 6 creates succeeded (56s); the 2 failed machines were found as orphans next tick and adopted; 400/400 in 2m15s; all removed |
 
