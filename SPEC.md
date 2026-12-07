@@ -118,12 +118,32 @@ Findings that shape the design:
 5. **Kamal works from its Docker image** (`ghcr.io/basecamp/kamal`, 2.12) with
    `--network host` and Kamal's local registry, so no Ruby 3 install is needed.
 
+## End-to-end results (2026-12-07, OrbStack, `scripts/e2e-orbstack.sh`)
+
+Settings: 20 jobs per worker, 1 base worker, max 6 burst, 2-minute billing
+period (compressed), 30s removal window.
+
+| Test | Load | Result |
+|---|---|---|
+| Basic burst | 400 × 1.5s | 6 servers joined in 12.6s; done in 95s (one worker alone: 600s); 400/400, 0 duplicates; all removed |
+| Removal mid-job | 120 × 15s | 400/400 → 120/120, 0 duplicates. Each removal took ~15s: SIGTERM, the job finishes, exit. Kamal's `drain_timeout: 30` was honoured over Docker's 10s default. Idle servers were held until their paid period's last 30s |
+| `kill -9` controller mid-burst | 400 × 1.5s | The restarted controller adopted all 6 servers on its first tick and re-joined them in ~12s, with no duplicate servers; 400/400; ledger costed each server once |
+| 30% create failures + 45s boot delay | 400 × 1.5s | 4 of 6 creates succeeded (56s); the 2 failed machines were found as orphans next tick and adopted; 400/400 in 2m15s; all removed |
+
+Improvements these exposed:
+
+1. **Removals run one at a time.** Draining 6 busy servers takes ~90s and
+   blocks the loop. Drain in parallel.
+2. **"Jobs per worker" ignores job duration.** It scales down too early for
+   long jobs (the 15s test took 11 minutes). Target a drain time instead: keep
+   `depth × avg_job_seconds / workers` under N minutes.
+
 ## Still to verify
 
-- [ ] `deploy.yml` with dynamic hosts (ERB reading a hosts file the controller
-      writes) vs `--hosts` only.
-- [ ] Draining a worker: `kamal app stop --hosts` with a stop timeout long
-      enough to finish a job.
+- [x] `deploy.yml` with dynamic hosts: ERB reads `.kamal/burst-hosts`, which
+      the controller writes.
+- [x] Draining a worker: `kamal app stop --hosts` honours `drain_timeout`
+      (15s jobs, 0 lost).
 - [ ] Time to ready on real Hetzner from a snapshot (one paid run at the end).
 - [ ] Memory ceiling: how many burst VMs a laptop can hold locally (target 6–8).
 
