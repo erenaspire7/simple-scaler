@@ -1,0 +1,44 @@
+# simple-scaler config for the local OrbStack demo. scripts/e2e-orbstack.sh
+# fills in PRIMARY_IP. Timings are compressed so a full burst-and-back cycle
+# fits in a few minutes; see SPEC.md for production-like values.
+tick: 5s
+ledger: state/ledger.json
+join_timeout: 5m
+drain_timeout: 1m
+
+queue:
+  redis_url: redis://PRIMARY_IP:6379/0
+  key: jobs
+  avg_key: jobs:avg_ms    # workers keep a moving average of job time here
+
+provider:
+  kind: orbstack
+  prefix: burst-          # only machines with this prefix are ever touched
+  orbstack:
+    golden: scaler-golden
+    boot_delay: 0s        # set ~45s to imitate a Hetzner snapshot boot
+    fail_rate: 0
+
+kamal:
+  dir: .
+  config_file: example/config/deploy.yml
+  hosts_file: .kamal/burst-hosts
+  role: workers
+  service: scaler-demo
+  primary: PRIMARY_IP
+  ssh_key: state/id_ed25519
+  image: ghcr.io/basecamp/kamal:v2.12.0
+
+policy:
+  target_drain: 2m        # enough workers to clear the queue within 2 minutes
+  job_seconds: 1.5        # assumed job time until workers have measured one
+  base_workers: 1         # the primary's worker
+  max_burst: 6
+  up_cooldown: 20s
+  down_cooldown: 10s
+  down_stable: 20s
+  max_lifetime: 30m
+  billing_period: 2m      # Hetzner bills hourly; compressed for the demo
+  remove_window: 30s
+  price_per_period: 0.01  # roughly a small Hetzner server-hour, EUR
+  monthly_budget: 2

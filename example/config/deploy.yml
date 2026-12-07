@@ -1,0 +1,46 @@
+# Demo app: queue workers on an always-on primary, plus burst servers that
+# simple-scaler adds and removes. Run Kamal from the repo root with
+#   --config-file=example/config/deploy.yml
+#
+# Hosts are read from files so the controller can change them:
+#   .kamal/primary      the primary's IP (written by scripts/e2e-orbstack.sh)
+#   .kamal/burst-hosts  burst IPs, one per line (written by simple-scaler)
+<%
+  primary = File.read(".kamal/primary").strip
+  burst = File.exist?(".kamal/burst-hosts") ? File.readlines(".kamal/burst-hosts", chomp: true).reject(&:empty?) : []
+%>
+service: scaler-demo
+image: scaler-demo
+primary_role: workers
+
+servers:
+  workers:
+    hosts: <%= ([primary] + burst).to_json %>
+    proxy: false
+
+env:
+  clear:
+    REDIS_URL: redis://<%= primary %>:6379/0
+    QUEUE_KEY: jobs
+
+# Seconds `kamal app stop` waits after SIGTERM before SIGKILL. Must exceed the
+# longest job, or scale-down loses work.
+drain_timeout: 30
+
+accessories:
+  redis:
+    image: redis:7-alpine
+    host: <%= primary %>
+    port: "0.0.0.0:6379:6379"
+
+registry:
+  server: localhost:5555
+
+builder:
+  arch: arm64
+  context: .
+  dockerfile: example/Dockerfile
+
+ssh:
+  user: root
+  keys: [ "/ssh/id_ed25519" ]
