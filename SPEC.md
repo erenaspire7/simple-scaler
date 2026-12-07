@@ -25,6 +25,26 @@ the burst is over.
 and easy, so scale up before scaling out. This is for workloads that come in
 bursts: media or AI processing, imports, launch spikes.
 
+### Why not Cloudflare Workers, Containers or Modal?
+
+Serverless is often the right answer for bursty work. simple-scaler is for the
+case where the app already lives on a VPS:
+
+- **Locality:** burst workers on the same provider sit next to the primary's
+  database and queue. A serverless burst means a second platform, a second
+  deploy pipeline, and jobs reaching back across the internet.
+- **Limits:** Workers have tight CPU-time and memory limits, and a queue
+  consumer gets 15 minutes. Long or heavy jobs don't fit. Containers and Modal
+  lift those limits, but they're a different runtime and price model.
+- **Cost:** per-second billing with scale-to-zero wins for short, rare spikes.
+  Hourly VPS pricing usually costs less per CPU-hour for bursts lasting tens of
+  minutes to hours.
+- **No lock-in:** burst workers run the primary's Docker image, deployed the
+  same way. A new provider is one `Provider` implementation.
+
+Use serverless instead when there's no VPS baseline, when bursts are short and
+rare, or when scale-to-zero matters more than cost per CPU-hour.
+
 ## v1 scope
 
 - **Workload: queue workers only.** Scale on how many jobs are waiting in a
