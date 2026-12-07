@@ -62,3 +62,16 @@ fails if any job is lost or any burst server is left.
 ```
 go test ./...
 ```
+
+## Roadmap
+
+- [x] OrbStack provider and end-to-end tests (burst, removal mid-job,
+      controller crash, injected failures; see SPEC.md)
+- [x] Parallel drains; scaling on a target drain time
+- [ ] **Hetzner provider:** create from a server snapshot via the hcloud API,
+      with labels as ownership tags. Needs a Hetzner account and API token.
+- [ ] **One real Hetzner run:** measure snapshot-to-ready time, the cost of a
+      burst, and confirm the safety rules (budget cap, reaper) against real
+      billing
+- [ ] Persist the measured job time between runs (cold-start guess)
+- [ ] v2: web traffic behind a load balancer, with request draining
