@@ -130,13 +130,34 @@ period (compressed), 30s removal window.
 | `kill -9` controller mid-burst | 400 × 1.5s | The restarted controller adopted all 6 servers on its first tick and re-joined them in ~12s, with no duplicate servers; 400/400; ledger costed each server once |
 | 30% create failures + 45s boot delay | 400 × 1.5s | 4 of 6 creates succeeded (56s); the 2 failed machines were found as orphans next tick and adopted; 400/400 in 2m15s; all removed |
 
-Improvements these exposed:
+Improvements these exposed, both built since:
 
-1. **Removals run one at a time.** Draining 6 busy servers takes ~90s and
-   blocks the loop. Drain in parallel.
-2. **"Jobs per worker" ignores job duration.** It scales down too early for
-   long jobs (the 15s test took 11 minutes). Target a drain time instead: keep
-   `depth × avg_job_seconds / workers` under N minutes.
+1. **Removals ran one at a time** (draining 6 busy servers took ~90s and
+   blocked the loop). Now one `kamal app stop` drains them all at once, and
+   deletes run in parallel.
+2. **"Jobs per worker" ignored job duration** (the 15s test scaled down early
+   and took 10m50s). Now the default mode is a drain-time target: enough workers
+   to clear the queue within `target_drain`. It uses a moving average of job
+   time that workers keep in Redis, falling back to `job_seconds`.
+
+Re-run of the 15s test with both (120 × 15s, `target_drain: 2m`):
+
+| | Before | After |
+|---|---|---|
+| Total time | 10m50s | **6m35s** |
+| Jobs | 120/120 | 120/120, 0 duplicates |
+| Removing 3 busy servers | ~45s (one after another) | **14.2s** (one job's time) |
+
+Things it showed:
+
+- **Cold start:** before any job has finished there's no measurement, so the
+  first decision used the configured 1.5s and added 1 server. 25s later the
+  measured 15s gave "15 workers" and it added 5 more. Set `job_seconds` close to
+  reality, or persist the average between runs.
+- **A real OrbStack failure** (not injected): `orb start` failed for one clone
+  ("starting the container failed"), probably memory pressure with 7 VMs. The
+  controller found the stopped machine on the next tick, deleted it and created
+  a replacement.
 
 ## Still to verify
 

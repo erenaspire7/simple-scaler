@@ -176,7 +176,11 @@ func (c *Controller) adopt(ctx context.Context, servers []provider.Server) {
 			c.joined[s.ID] = true
 			continue
 		}
-		c.Log.Error("could not adopt, deleting", "id", s.ID, "err", err)
+		why := "join failed"
+		if s.IP == "" {
+			why, err = "never got an IP (did not start)", nil
+		}
+		c.Log.Error("could not adopt, deleting", "id", s.ID, "why", why, "err", err)
 		c.destroy(ctx, s)
 	}
 }
